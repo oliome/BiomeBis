@@ -6,7 +6,7 @@ Biome BiS marks items that gain an effect in your current location. Zones can ha
 
 Copy the `BiomeBiS` folder into `World of Warcraft/_forever_/Interface/AddOns`. Restart WoW and enable **Biome BiS** in the AddOns list.
 
-- Click the minimap icon or type `/biomebis` to open the catalog. The dropdown starts at **Current location**. Items are sorted by item level, highest first. Items with unmet requirements appear in gray at the bottom. Hover an item to see its tooltip.
+- Click the minimap icon or type `/biomebis` to open the catalog. Click a biome or zone header to expand its single-column list, sorted by item level from highest to lowest. Open **Unavailable** at the bottom to see items with unmet requirements. Hover an item to see its tooltip.
 - Pick a biome in the dropdown to preview its bag and bank highlights. The indicator still shows your actual biome. Click **Reset to live** or close the catalog to end the preview.
 - To move the indicator, open **Settings** in the catalog or type `/biomebis settings`. Uncheck **Lock biome indicator**, drag it into place, then check the lock again. The position is saved.
 - Right-click the minimap icon to show or hide the indicator. You can also use **Show biome indicator** in Settings, `/biomebis show`, or `/biomebis hide`.

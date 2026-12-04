@@ -33,8 +33,10 @@ local setPieces = {
 
 local biomeByName = {}
 local zoneItemsByArea = {}
+addon.zoneItemsByArea = zoneItemsByArea
 local noBiomes, liveBiomes = {}, {}
-local liveArea, preview, activeItems = nil, nil, {}
+local liveArea, liveSubZone, liveZone, preview
+local activeItems = {}
 
 for _, biome in ipairs(addon.biomes) do
     biomeByName[biome.name] = biome
@@ -56,7 +58,7 @@ end
 for _, item in ipairs(addon.zoneItems) do
     for _, area in ipairs(item[4]) do
         zoneItemsByArea[area] = zoneItemsByArea[area] or {}
-        zoneItemsByArea[area][#zoneItemsByArea[area] + 1] = item[1]
+        zoneItemsByArea[area][#zoneItemsByArea[area] + 1] = item
     end
 end
 
@@ -122,19 +124,24 @@ local function ItemsChanged(nextItems)
     return false
 end
 
-local function RebuildMatches(subZone, zone)
+function addon.GetLiveCatalogAreas()
+    return liveBiomes, { liveSubZone or "", liveZone or "", liveArea or "" }
+end
+
+local function RebuildMatches()
     local nextItems = {}
     if preview then
         nextItems = preview.itemIDs
     else
-        for _, name in ipairs(liveBiomes) do
+        local biomes, areas = addon.GetLiveCatalogAreas()
+        for _, name in ipairs(biomes) do
             for itemID in pairs(biomeByName[name].itemIDs) do
                 nextItems[itemID] = true
             end
         end
-        for _, area in ipairs({ subZone or "", zone or "", liveArea or "" }) do
-            for _, itemID in ipairs(zoneItemsByArea[area] or noBiomes) do
-                nextItems[itemID] = true
+        for _, area in ipairs(areas) do
+            for _, item in ipairs(zoneItemsByArea[area] or noBiomes) do
+                nextItems[item[1]] = true
             end
         end
     end
@@ -144,21 +151,20 @@ local function RebuildMatches(subZone, zone)
     end
 end
 
-local liveSubZone, liveZone
 function addon.RefreshLocation()
     local area, biomes, subZone, zone = ReadLocation()
     if area == liveArea and biomes == liveBiomes and subZone == liveSubZone and zone == liveZone then
         return
     end
     liveArea, liveBiomes, liveSubZone, liveZone = area, biomes, subZone, zone
-    RebuildMatches(subZone, zone)
+    RebuildMatches()
     addon.RefreshPanel()
 end
 
 function addon.SetPreview(biome)
     if preview ~= biome then
         preview = biome
-        RebuildMatches(liveSubZone, liveZone)
+        RebuildMatches()
     end
     addon.RefreshPanel()
 end

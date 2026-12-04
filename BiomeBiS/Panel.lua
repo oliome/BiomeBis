@@ -2,11 +2,17 @@ local _, addon = ...
 
 local iconTexture = "Interface\\Icons\\INV_Sword_39"
 local liveTab = { name = "Current location" }
-local zoneTab = { name = "Zone-specific", items = addon.zoneItems }
-local listWidth, rowHeight, columnGap = 484, 26, 12
+local zoneTab = { name = "Zone-specific" }
+local listWidth, rowHeight, headerHeight = 366, 26, 24
 local requestedItems = {}
+local zoneNames = {}
+for name in pairs(addon.zoneItemsByArea) do
+    zoneNames[#zoneNames + 1] = name
+end
+table.sort(zoneNames)
+
 local selected = liveTab
-local catalog, readout
+local catalog, readout, openGroup
 local settingsCategory, visibilitySetting
 
 local function NewButton(parent, label, width, action)
@@ -21,6 +27,7 @@ local function SelectTab(tab)
     local changed = selected ~= tab
     selected = tab
     if changed and catalog then
+        openGroup = nil
         catalog.scroll:SetVerticalScroll(0)
         catalog.picker:SignalUpdate()
     end
@@ -42,12 +49,9 @@ local function ShowItem(row)
     GameTooltip:Show()
 end
 
-local function NewItemRow(parent, index)
+local function NewItemRow(parent)
     local row = CreateFrame("Button", nil, parent)
-    local columnWidth = (listWidth - columnGap) / 2
-    local offset = index - 1
-    row:SetPoint("TOPLEFT", (offset % 2) * (columnWidth + columnGap), -math.floor(offset / 2) * rowHeight)
-    row:SetSize(columnWidth, rowHeight - 2)
+    row:SetSize(listWidth - 12, rowHeight - 2)
 
     local highlight = row:CreateTexture(nil, "HIGHLIGHT")
     highlight:SetAllPoints()
@@ -79,26 +83,42 @@ local function NewItemRow(parent, index)
     return row
 end
 
-local function VisibleItems()
-    if selected.items then
-        return selected.items
-    end
-    local items, added = {}, {}
-    for _, biome in ipairs(addon.biomes) do
-        for _, item in ipairs(biome.items) do
-            if not added[item[1]] and addon.IsMatchingItem(item[1]) then
-                added[item[1]] = true
+local function AddZoneGroups(groups, areas, oncePerItem)
+    local addedItems = {}
+    for _, area in ipairs(areas) do
+        local items = {}
+        for _, item in ipairs(addon.zoneItemsByArea[area] or {}) do
+            if not oncePerItem or not addedItems[item[1]] then
                 items[#items + 1] = item
+                addedItems[item[1]] = true
             end
         end
-    end
-    for _, item in ipairs(addon.zoneItems) do
-        if not added[item[1]] and addon.IsMatchingItem(item[1]) then
-            added[item[1]] = true
-            items[#items + 1] = item
+        if #items > 0 then
+            groups[#groups + 1] = { key = "zone:" .. area, name = area, items = items }
         end
     end
-    return items
+end
+
+local function CatalogGroups()
+    local groups = {}
+    if selected == zoneTab then
+        AddZoneGroups(groups, zoneNames, false)
+    elseif selected == liveTab then
+        local currentBiomes, currentAreas = addon.GetLiveCatalogAreas()
+        local activeBiomes = {}
+        for _, name in ipairs(currentBiomes) do
+            activeBiomes[name] = true
+        end
+        for _, biome in ipairs(addon.biomes) do
+            if activeBiomes[biome.name] then
+                groups[#groups + 1] = { key = biome.name, name = biome.name, items = biome.items }
+            end
+        end
+        AddZoneGroups(groups, currentAreas, true)
+    else
+        groups[1] = { key = selected.name, name = selected.name, items = selected.items }
+    end
+    return groups
 end
 
 local function IsRequirementRed(color)
@@ -118,37 +138,58 @@ local function HasUnmetRequirement(itemID)
     return false
 end
 
-local function SortedItems()
-    local entries = {}
+local function ItemEntry(item, level, class)
+    local itemID = item[1]
+    local name, _, _, itemLevel, requiredLevel = C_Item.GetItemInfo(itemID)
+    if not name and not requestedItems[itemID] then
+        requestedItems[itemID] = true
+        C_Item.RequestLoadItemDataByID(itemID)
+    end
+    requiredLevel = requiredLevel or item[3]
+    local unusable = (requiredLevel ~= nil and level < requiredLevel)
+        or (item.requiredClass ~= nil and item.requiredClass ~= class)
+        or (name ~= nil and HasUnmetRequirement(itemID))
+    return { item = item, itemLevel = itemLevel or item.itemLevel, unusable = unusable }
+end
+
+local function ByItemLevel(left, right)
+    local leftLevel, rightLevel = left.itemLevel or 0, right.itemLevel or 0
+    if leftLevel ~= rightLevel then
+        return leftLevel > rightLevel
+    end
+    if left.item[2] ~= right.item[2] then
+        return left.item[2] < right.item[2]
+    end
+    return left.item[1] < right.item[1]
+end
+
+local function SortedGroups()
+    local groups, entriesByID, unavailable, unavailableIDs = {}, {}, {}, {}
     local level = UnitLevel("player")
     local _, class = UnitClass("player")
-    for index, item in ipairs(VisibleItems()) do
-        local itemID = item[1]
-        local name, _, _, itemLevel, requiredLevel = C_Item.GetItemInfo(itemID)
-        if not name and not requestedItems[itemID] then
-            requestedItems[itemID] = true
-            C_Item.RequestLoadItemDataByID(itemID)
+    for _, group in ipairs(CatalogGroups()) do
+        local entries = {}
+        for _, item in ipairs(group.items) do
+            local id = item[1]
+            local entry = entriesByID[id] or ItemEntry(item, level, class)
+            entriesByID[id] = entry
+            if not entry.unusable then
+                entries[#entries + 1] = entry
+            elseif not unavailableIDs[id] then
+                unavailable[#unavailable + 1] = entry
+                unavailableIDs[id] = true
+            end
         end
-        requiredLevel = requiredLevel or item[3]
-        local unusable = (requiredLevel ~= nil and level < requiredLevel)
-            or (item.requiredClass ~= nil and item.requiredClass ~= class)
-            or (name ~= nil and HasUnmetRequirement(itemID))
-        entries[index] = { item = item, itemLevel = itemLevel or item.itemLevel, unusable = unusable }
+        if #entries > 0 then
+            table.sort(entries, ByItemLevel)
+            groups[#groups + 1] = { key = group.key, name = group.name, entries = entries }
+        end
     end
-    table.sort(entries, function(left, right)
-        if left.unusable ~= right.unusable then
-            return not left.unusable
-        end
-        local leftLevel, rightLevel = left.itemLevel or 0, right.itemLevel or 0
-        if leftLevel ~= rightLevel then
-            return leftLevel > rightLevel
-        end
-        if left.item[2] ~= right.item[2] then
-            return left.item[2] < right.item[2]
-        end
-        return left.item[1] < right.item[1]
-    end)
-    return entries
+    if #unavailable > 0 then
+        table.sort(unavailable, ByItemLevel)
+        groups[#groups + 1] = { key = "unavailable", name = "Unavailable", entries = unavailable }
+    end
+    return groups
 end
 
 local function AnchorReadout()
@@ -204,6 +245,133 @@ local function RefreshReadout(live, preview)
     end
 end
 
+local function ScrollTo(offset)
+    local maximum = math.max(0, catalog.list:GetHeight() - catalog.scroll:GetHeight())
+    catalog.scroll:SetVerticalScroll(math.min(maximum, offset))
+end
+
+local function NewSectionHeader(parent)
+    local header = CreateFrame("Button", nil, parent)
+    header:SetSize(listWidth, headerHeight - 2)
+
+    local background = header:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(0.52, 0.45, 0.29, 0.18)
+    local highlight = header:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetColorTexture(0.74, 0.63, 0.41, 0.22)
+
+    local toggle = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    toggle:SetPoint("LEFT", 7, 0)
+    toggle:SetWidth(10)
+    header.toggle = toggle
+
+    local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("LEFT", 24, 0)
+    title:SetWidth(listWidth - 66)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    header.title = title
+
+    local count = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    count:SetPoint("RIGHT", -7, 0)
+    header.count = count
+
+    header:SetScript("OnClick", function(self)
+        openGroup = not self.expanded and self.groupKey or false
+        addon.RefreshPanel()
+        if self.expanded then
+            ScrollTo(self.offset)
+        end
+    end)
+    return header
+end
+
+local function PlaceRow(row, indent, offset)
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", catalog.list, "TOPLEFT", indent, -offset)
+    row:Show()
+end
+
+local function RenderItemRow(row, entry, offset)
+    local item = entry.item
+    local itemChanged = row.item ~= item
+    row.item = item
+    row.icon:SetTexture(C_Item.GetItemIconByID(item[1]) or 134400)
+    row.icon:SetDesaturated(entry.unusable)
+    row.icon:SetAlpha(entry.unusable and 0.5 or 1)
+    row.name:SetText(item[2])
+    local quality = C_Item.GetItemQualityByID(item[1])
+    local color = quality and ITEM_QUALITY_COLORS[quality]
+    if entry.unusable then
+        row.name:SetTextColor(0.52, 0.52, 0.52)
+    elseif color then
+        row.name:SetTextColor(color.r, color.g, color.b)
+    else
+        row.name:SetTextColor(1, 1, 1)
+    end
+    row.name:SetWidth(listWidth - (entry.itemLevel and 86 or 50))
+    row.detail:SetText(entry.itemLevel and ("iLvl " .. entry.itemLevel) or "")
+    PlaceRow(row, 12, offset)
+    if itemChanged and GameTooltip:IsOwned(row) then
+        ShowItem(row)
+    end
+end
+
+local function RenderGroups(groups)
+    local knownGroups = {}
+    for _, group in ipairs(groups) do
+        knownGroups[group.key] = true
+    end
+    if openGroup and not knownGroups[openGroup] then
+        openGroup = nil
+    end
+    local expandedKey = openGroup
+    local availableCount = #groups - (knownGroups.unavailable and 1 or 0)
+    if expandedKey == nil and availableCount == 1 then
+        expandedKey = groups[1].key
+    end
+
+    local offset, rowIndex = 0, 0
+    for index, group in ipairs(groups) do
+        local header = catalog.headers[index]
+        if not header then
+            header = NewSectionHeader(catalog.list)
+            catalog.headers[index] = header
+        end
+        header.groupKey = group.key
+        header.expanded = group.key == expandedKey
+        header.offset = offset
+        header.toggle:SetText(header.expanded and "-" or "+")
+        header.title:SetText(group.name)
+        header.count:SetText(#group.entries)
+        PlaceRow(header, 0, offset)
+        offset = offset + headerHeight
+
+        if header.expanded then
+            for _, entry in ipairs(group.entries) do
+                rowIndex = rowIndex + 1
+                local row = catalog.rows[rowIndex]
+                if not row then
+                    row = NewItemRow(catalog.list)
+                    catalog.rows[rowIndex] = row
+                end
+                RenderItemRow(row, entry, offset)
+                offset = offset + rowHeight
+            end
+        end
+    end
+    for index = #groups + 1, #catalog.headers do
+        catalog.headers[index]:Hide()
+    end
+    for index = rowIndex + 1, #catalog.rows do
+        catalog.rows[index]:Hide()
+    end
+    catalog.empty:SetShown(#groups == 0)
+    catalog.list:SetHeight(math.max(1, offset))
+    ScrollTo(catalog.scroll:GetVerticalScroll())
+end
+
 function addon.RefreshPanel()
     local live, area, preview = addon.LocationText()
     if readout then
@@ -213,49 +381,9 @@ function addon.RefreshPanel()
         return
     end
 
-    local location = area and area .. "  ·  " .. live or live
-    catalog.location:SetText(preview and "Previewing bag and bank highlights" or location)
+    catalog.location:SetText(preview and "Previewing bag and bank highlights" or area or "Unknown location")
     catalog.reset:SetShown(preview ~= nil)
-    local items = SortedItems()
-    catalog.empty:SetShown(#items == 0)
-    for index, entry in ipairs(items) do
-        local item = entry.item
-        local row = catalog.rows[index]
-        if not row then
-            row = NewItemRow(catalog.list, index)
-            catalog.rows[index] = row
-        end
-        local itemChanged = row.item ~= item
-        row.item = item
-        row.icon:SetTexture(C_Item.GetItemIconByID(item[1]) or 134400)
-        row.icon:SetDesaturated(entry.unusable)
-        row.icon:SetAlpha(entry.unusable and 0.5 or 1)
-        row.name:SetText(item[2])
-        local quality = C_Item.GetItemQualityByID(item[1])
-        local color = quality and ITEM_QUALITY_COLORS[quality]
-        if entry.unusable then
-            row.name:SetTextColor(0.52, 0.52, 0.52)
-        elseif color then
-            row.name:SetTextColor(color.r, color.g, color.b)
-        else
-            row.name:SetTextColor(1, 1, 1)
-        end
-        row.name:SetWidth((listWidth - columnGap) / 2 - (entry.itemLevel and 78 or 37))
-        row.detail:SetText(entry.itemLevel and ("iLvl " .. entry.itemLevel) or "")
-        row:Show()
-        if itemChanged and GameTooltip:IsOwned(row) then
-            ShowItem(row)
-        end
-    end
-    for index = #items + 1, #catalog.rows do
-        catalog.rows[index]:Hide()
-    end
-    local contentHeight = math.max(1, math.ceil(#items / 2) * rowHeight)
-    catalog.list:SetHeight(contentHeight)
-    local maximumOffset = math.max(0, contentHeight - catalog.scroll:GetHeight())
-    if catalog.scroll:GetVerticalScroll() > maximumOffset then
-        catalog.scroll:SetVerticalScroll(maximumOffset)
-    end
+    RenderGroups(SortedGroups())
 end
 
 local function OpenSettings()
@@ -293,7 +421,7 @@ end
 
 local function CreateCatalog()
     catalog = CreateFrame("Frame", "BiomeBiSCatalog", UIParent, "BasicFrameTemplateWithInset")
-    catalog:SetSize(520, 324)
+    catalog:SetSize(402, 324)
     catalog:SetPoint("CENTER", UIParent, "CENTER", -145, 45)
     catalog:SetClampedToScreen(true)
     catalog:SetMovable(true)
@@ -303,12 +431,12 @@ local function CreateCatalog()
     catalog:SetScript("OnDragStop", catalog.StopMovingOrSizing)
     catalog:Hide()
     catalog.TitleText:SetText("Biome BiS")
-    catalog.rows = {}
+    catalog.rows, catalog.headers = {}, {}
     tinsert(UISpecialFrames, catalog:GetName())
 
     local picker = CreateFrame("DropdownButton", nil, catalog, "WowStyle1DropdownTemplate")
     picker:SetPoint("TOPLEFT", 14, -30)
-    picker:SetWidth(206)
+    picker:SetWidth(184)
     picker:SetupMenu(function(_, menu)
         local function IsSelected(tab)
             return selected == tab
@@ -330,7 +458,7 @@ local function CreateCatalog()
 
     local location = catalog:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     location:SetPoint("TOPLEFT", 16, -60)
-    location:SetWidth(482)
+    location:SetWidth(listWidth)
     location:SetJustifyH("LEFT")
     location:SetWordWrap(false)
     catalog.location = location
@@ -338,7 +466,7 @@ local function CreateCatalog()
     local divider = catalog:CreateTexture(nil, "ARTWORK")
     divider:SetColorTexture(0.55, 0.58, 0.54, 0.25)
     divider:SetPoint("TOPLEFT", 14, -74)
-    divider:SetSize(490, 1)
+    divider:SetSize(listWidth + 4, 1)
 
     catalog.scroll, catalog.list = MakeItemList(catalog)
     local empty = catalog:CreateFontString(nil, "OVERLAY", "GameFontDisable")
