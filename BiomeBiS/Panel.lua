@@ -1,9 +1,10 @@
 local _, addon = ...
 
-local iconTexture = "Interface\\Icons\\Spell_Nature_Rejuvenation"
+local iconTexture = "Interface\\Icons\\INV_Sword_39"
 local liveTab = { name = "Current location" }
 local zoneTab = { name = "Zone-specific", items = addon.zoneItems }
 local listWidth, rowHeight, columnGap = 484, 26, 12
+local requestedItems = {}
 local selected = liveTab
 local catalog, readout
 local settingsCategory, visibilitySetting
@@ -97,13 +98,57 @@ local function VisibleItems()
             items[#items + 1] = item
         end
     end
-    table.sort(items, function(left, right)
-        if left[2] == right[2] then
-            return (left[3] or 0) < (right[3] or 0)
-        end
-        return left[2] < right[2]
-    end)
     return items
+end
+
+local function IsRequirementRed(color)
+    return color and color.r >= 0.9 and color.g <= 0.25 and color.b <= 0.25
+end
+
+local function HasUnmetRequirement(itemID)
+    -- Use the client's colors on requirement and equipment-type lines.
+    local tooltip = C_TooltipInfo.GetItemByID(itemID)
+    local lineType = Enum.TooltipDataLineType
+    for _, line in ipairs(tooltip and tooltip.lines or {}) do
+        if (line.type == lineType.UsageRequirement or line.type == lineType.EquipSlot)
+            and (IsRequirementRed(line.leftColor) or IsRequirementRed(line.rightColor)) then
+            return true
+        end
+    end
+    return false
+end
+
+local function SortedItems()
+    local entries = {}
+    local level = UnitLevel("player")
+    local _, class = UnitClass("player")
+    for index, item in ipairs(VisibleItems()) do
+        local itemID = item[1]
+        local name, _, _, itemLevel, requiredLevel = C_Item.GetItemInfo(itemID)
+        if not name and not requestedItems[itemID] then
+            requestedItems[itemID] = true
+            C_Item.RequestLoadItemDataByID(itemID)
+        end
+        requiredLevel = requiredLevel or item[3]
+        local unusable = (requiredLevel ~= nil and level < requiredLevel)
+            or (item.requiredClass ~= nil and item.requiredClass ~= class)
+            or (name ~= nil and HasUnmetRequirement(itemID))
+        entries[index] = { item = item, itemLevel = itemLevel or item.itemLevel, unusable = unusable }
+    end
+    table.sort(entries, function(left, right)
+        if left.unusable ~= right.unusable then
+            return not left.unusable
+        end
+        local leftLevel, rightLevel = left.itemLevel or 0, right.itemLevel or 0
+        if leftLevel ~= rightLevel then
+            return leftLevel > rightLevel
+        end
+        if left.item[2] ~= right.item[2] then
+            return left.item[2] < right.item[2]
+        end
+        return left.item[1] < right.item[1]
+    end)
+    return entries
 end
 
 local function AnchorReadout()
@@ -171,29 +216,36 @@ function addon.RefreshPanel()
     local location = area and area .. "  ·  " .. live or live
     catalog.location:SetText(preview and "Previewing bag and bank highlights" or location)
     catalog.reset:SetShown(preview ~= nil)
-    local items = VisibleItems()
+    local items = SortedItems()
     catalog.empty:SetShown(#items == 0)
-    for index, item in ipairs(items) do
+    for index, entry in ipairs(items) do
+        local item = entry.item
         local row = catalog.rows[index]
         if not row then
             row = NewItemRow(catalog.list, index)
             catalog.rows[index] = row
         end
+        local itemChanged = row.item ~= item
         row.item = item
         row.icon:SetTexture(C_Item.GetItemIconByID(item[1]) or 134400)
+        row.icon:SetDesaturated(entry.unusable)
+        row.icon:SetAlpha(entry.unusable and 0.5 or 1)
         row.name:SetText(item[2])
         local quality = C_Item.GetItemQualityByID(item[1])
         local color = quality and ITEM_QUALITY_COLORS[quality]
-        if color then
+        if entry.unusable then
+            row.name:SetTextColor(0.52, 0.52, 0.52)
+        elseif color then
             row.name:SetTextColor(color.r, color.g, color.b)
         else
             row.name:SetTextColor(1, 1, 1)
         end
-        local previous, following = items[index - 1], items[index + 1]
-        local showLevel = item[3] and ((previous and previous[2] == item[2]) or (following and following[2] == item[2]))
-        row.name:SetWidth((listWidth - columnGap) / 2 - (showLevel and 75 or 37))
-        row.detail:SetText(showLevel and ("Lv. " .. item[3]) or "")
+        row.name:SetWidth((listWidth - columnGap) / 2 - (entry.itemLevel and 78 or 37))
+        row.detail:SetText(entry.itemLevel and ("iLvl " .. entry.itemLevel) or "")
         row:Show()
+        if itemChanged and GameTooltip:IsOwned(row) then
+            ShowItem(row)
+        end
     end
     for index = #items + 1, #catalog.rows do
         catalog.rows[index]:Hide()
@@ -221,6 +273,10 @@ local function RegisterSettings()
     end
     visibilitySetting = AddCheckbox("showReadout", "Show biome indicator", "Display your current biome on screen.")
     AddCheckbox("readoutLocked", "Lock biome indicator", "Uncheck to drag the indicator. Its position is saved.")
+    local highlightColor = Settings.RegisterAddOnSetting(settingsCategory, "BIOMEBIS_highlightColor", "highlightColor",
+        addon.settings, Settings.VarType.String, "Highlight color", addon.defaultHighlightColor)
+    highlightColor:SetValueChangedCallback(addon.RefreshHighlightColor)
+    Settings.CreateColorSwatch(settingsCategory, highlightColor, "Set the outline color for matching item slots and tooltips.")
     Settings.RegisterAddOnCategory(settingsCategory)
 end
 
@@ -294,6 +350,21 @@ local function CreateCatalog()
     catalog:SetScript("OnHide", function()
         SelectTab(liveTab)
     end)
+    catalog:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    catalog:RegisterEvent("PLAYER_LEVEL_UP")
+    catalog:RegisterEvent("SKILL_LINES_CHANGED")
+    catalog:SetScript("OnEvent", function(self, event, itemID, success)
+        if event == "ITEM_DATA_LOAD_RESULT" and (not success or not requestedItems[itemID]) then
+            return
+        end
+        if self:IsShown() and not self.refreshQueued then
+            self.refreshQueued = true
+            C_Timer.After(0, function()
+                self.refreshQueued = false
+                addon.RefreshPanel()
+            end)
+        end
+    end)
 end
 
 local function ToggleCatalog()
@@ -347,6 +418,7 @@ end
 
 function addon.CreateMinimapControls()
     CreateReadout()
+    addon.RefreshHighlightColor()
     RegisterSettings()
 
     local button = CreateFrame("Button", "BiomeBiSMinimapButton", Minimap)
@@ -357,7 +429,8 @@ function addon.CreateMinimapControls()
     button:SetNormalTexture(iconTexture)
     button:GetNormalTexture():ClearAllPoints()
     button:GetNormalTexture():SetPoint("CENTER")
-    button:GetNormalTexture():SetSize(19, 19)
+    button:GetNormalTexture():SetSize(22, 22)
+    button:GetNormalTexture():SetTexCoord(0.17, 0.83, 0.12, 0.78)
     local ring = button:CreateTexture(nil, "OVERLAY")
     ring:SetSize(52, 52)
     ring:SetPoint("TOPLEFT")

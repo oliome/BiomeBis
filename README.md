@@ -6,11 +6,11 @@ Biome BiS marks items that gain an effect in your current location. Zones can ha
 
 Copy the `BiomeBiS` folder into `World of Warcraft/_forever_/Interface/AddOns`. Restart WoW and enable **Biome BiS** in the AddOns list.
 
-- Click the minimap icon or type `/biomebis` to open the catalog. The dropdown starts at **Current location**. Hover an item to see its tooltip.
+- Click the minimap icon or type `/biomebis` to open the catalog. The dropdown starts at **Current location**. Items are sorted by item level, highest first. Items with unmet requirements appear in gray at the bottom. Hover an item to see its tooltip.
 - Pick a biome in the dropdown to preview its bag and bank highlights. The indicator still shows your actual biome. Click **Reset to live** or close the catalog to end the preview.
 - To move the indicator, open **Settings** in the catalog or type `/biomebis settings`. Uncheck **Lock biome indicator**, drag it into place, then check the lock again. The position is saved.
 - Right-click the minimap icon to show or hide the indicator. You can also use **Show biome indicator** in Settings, `/biomebis show`, or `/biomebis hide`.
-- Look for the teal-framed icon on matching items. When using Baganator, **Biome BiS** is added to its icon settings. You can move it to another corner or adjust its priority there. Baganator supplies the details for items it displays, including bank records it has already cached.
+- Matching item slots and tooltips get an orange outline by default. Change it under **Settings → Highlight color**. In Baganator's icon settings, the **Biome BiS** entry controls its slot outlines. Baganator supplies the details for items it displays, including bank records it has already cached.
 
 The addon checks your location on zone and map changes and every 90 seconds as a fallback. It uses English area names and shows **Unknown** where the current data cannot resolve a biome. Wowhead currently lists a Volcanic item but gives no confirmed Volcanic area, so that biome is available in the catalog preview.
 

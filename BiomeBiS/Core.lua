@@ -23,11 +23,11 @@ local shortNames = {
 
 local setPieces = {
     ["Rotmender's Raiment"] = {
-        { 286978, "Rotmender's Garb", 18 },
-        { 286979, "Rotmender's Gloves", 17 },
-        { 271207, "Rotmender's Leggings", 17 },
-        { 286980, "Rotmender's Sash", 17 },
-        { 271214, "Rotmender's Treads", 19 },
+        { 286978, "Rotmender's Garb", 18, itemLevel = 23 },
+        { 286979, "Rotmender's Gloves", 17, itemLevel = 22 },
+        { 271207, "Rotmender's Leggings", 17, itemLevel = 22 },
+        { 286980, "Rotmender's Sash", 17, itemLevel = 22 },
+        { 271214, "Rotmender's Treads", 19, itemLevel = 24 },
     },
 }
 
@@ -46,17 +46,11 @@ for _, biome in ipairs(addon.biomes) do
     for name, tags in pairs(addon.biomeSets) do
         if setPieces[name] and tags:find(biome.name, 1, true) then
             for _, piece in ipairs(setPieces[name]) do
-                biome.items[#biome.items + 1] = { piece[1], piece[2], piece[3], nil, name }
+                biome.items[#biome.items + 1] = { piece[1], piece[2], piece[3], nil, name, itemLevel = piece.itemLevel }
                 biome.itemIDs[piece[1]] = true
             end
         end
     end
-    table.sort(biome.items, function(left, right)
-        if left[2] == right[2] then
-            return (left[3] or 0) < (right[3] or 0)
-        end
-        return left[2] < right[2]
-    end)
 end
 
 for _, item in ipairs(addon.zoneItems) do
