@@ -1,0 +1,32 @@
+name: Forever update
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [wow-updated]
+permissions:
+  contents: read
+jobs:
+  game-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the live Forever build
+        run: python3 .github/biomebis/check_forever.py
+  biome-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the Wowhead biome catalog
+        run: python3 .github/biomebis/check_wowhead.py --candidate review/WowheadData.lua
+      - name: Upload catalog changes for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: biome-bis-wowhead-candidate
+          path: review/WowheadData.lua
+          if-no-files-found: ignore

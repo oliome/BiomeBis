@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Biome BiS
+## Notes: Tracks Forever biomes and marks matching items in bags and banks.
+## Version: 0.1.0
+## OptionalDeps: Baganator
+## SavedVariables: BiomeBiSDB
+## IconTexture: 136081
+
+WowheadData.lua
+Core.lua
+Inventory.lua
+Panel.lua
